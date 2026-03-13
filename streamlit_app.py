@@ -134,7 +134,7 @@ div[data-testid="stFileUploader"] {
 def get_gemini():
     return genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
 
-GEMINI_MODEL = "gemini-2.0-flash"
+GEMINI_MODEL = "gemini-2.5-flash"
 
 # ── Core functions ────────────────────────────────────────────────────────────
 
@@ -145,82 +145,55 @@ def extract_text_from_pdf(uploaded_file) -> str:
     return "\n\n".join(pages).strip()
 
 
-def generate_english_work_card(ad_text: str) -> dict:
+def generate_bilingual_work_cards(ad_text: str, target_lang: str) -> tuple[dict, dict]:
     """
-    Step 1 — Gemini Flash 2.0 reads the AD text and produces a
-    structured English work card as JSON.
-    """
-    model = get_gemini()
-
-    prompt = f"""You are an aviation maintenance compliance expert. Read the following Airworthiness Directive and generate a structured work card.
-
-AIRWORTHINESS DIRECTIVE TEXT:
-{ad_text[:12000]}
-
-Generate a complete work card as a JSON object with EXACTLY these fields:
-{{
-  "workCardNumber": "WC-[AD number or auto-generated]",
-  "adNumber": "AD number as written in the document",
-  "adTitle": "Short descriptive title of the AD",
-  "issuingAuthority": "FAA / EASA / CAAM / DGCA / CAAT / CAAV",
-  "applicability": "Aircraft types and models affected",
-  "effectiveDate": "Effective date if stated, else null",
-  "complianceDeadline": "e.g. Within 100 flight hours / Before next flight / At next scheduled maintenance",
-  "requiredParts": ["list of part numbers or descriptions if specified, else empty array"],
-  "toolsRequired": ["list of tools if specified, else empty array"],
-  "tasks": [
-    {{"step": 1, "description": "Task description", "reference": "AMM/SRM reference if given"}}
-  ],
-  "safetyWarnings": ["Any WARNING or CAUTION statements from the AD"],
-  "regulatoryReferences": ["Other documents referenced"],
-  "estimatedManHours": null,
-  "certifyingStaffCategory": "e.g. B1.1 / B1.3 / any licensed engineer"
-}}
-
-RULES:
-- Use ONLY information present in the AD text. Do not invent part numbers, intervals, or references.
-- If a field cannot be determined, use null or an empty array.
-- Tasks must be ordered and specific enough for a licensed engineer to execute.
-- Return ONLY the JSON object. No preamble, no markdown fences, no explanation."""
-
-    client = get_gemini()
-    result = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
-    raw = result.text.strip()
-    raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-    return json.loads(raw)
-
-
-def translate_work_card(english_card: dict, target_lang: str) -> dict:
-    """
-    Step 2 — Gemini Flash 2.0 translates the English work card into
-    Bahasa Melayu or Bahasa Indonesia, preserving JSON structure.
+    Single Gemini call that returns BOTH the English work card AND the
+    translated version together — halves API requests vs two separate calls.
     """
     client = get_gemini()
 
-    lang_name = "Bahasa Melayu (Malaysian)" if target_lang == "bm" else "Bahasa Indonesia"
+    lang_name = "Bahasa Melayu" if target_lang == "bm" else "Bahasa Indonesia"
     authority = "CAAM" if target_lang == "bm" else "DGCA"
 
-    prompt = f"""You are a certified aviation maintenance document translator specialising in {lang_name} for the {authority} regulatory framework.
+    # Trim AD text — 4k chars covers the operative compliance section of most ADs
+    ad_snippet = ad_text[:4000]
 
-Translate the following work card from English into {lang_name}.
+    prompt = f"""You are an aviation maintenance compliance expert and certified translator for {lang_name}.
 
-CRITICAL RULES:
-1. Preserve ALL JSON field names exactly (do not translate keys).
-2. Translate ONLY the string values and string items in arrays.
-3. AD numbers, part numbers, AMM references, and regulatory document codes must remain in English exactly as written.
-4. Use correct {authority} aviation maintenance terminology.
-5. Task descriptions must be precise and unambiguous — technical language, not casual prose.
-6. Return ONLY valid JSON. No preamble, no markdown fences.
+Read the Airworthiness Directive below and return a JSON object with TWO keys:
+- "english": the structured work card in English
+- "translated": the same work card translated into {lang_name} for {authority}
 
-Input work card:
-{json.dumps(english_card, indent=2, ensure_ascii=False)}
+AD TEXT:
+{ad_snippet}
 
-Translated work card ({lang_name}):"""
+JSON schema for each work card:
+{{
+  "workCardNumber": "WC-[AD number]",
+  "adNumber": "AD number as written",
+  "adTitle": "Short title",
+  "issuingAuthority": "FAA/EASA/CAAM/DGCA/CAAT/CAAV",
+  "applicability": "Affected aircraft",
+  "complianceDeadline": "e.g. Within 100 flight hours",
+  "requiredParts": ["part numbers if stated"],
+  "tasks": [{{"step": 1, "description": "task", "reference": "AMM ref if given"}}],
+  "safetyWarnings": ["WARNING/CAUTION statements"],
+  "certifyingStaffCategory": "e.g. B1.1"
+}}
+
+Translation rules:
+- Preserve ALL JSON key names exactly — translate values only
+- AD numbers, part numbers, AMM refs stay in English
+- Use correct {authority} regulatory terminology
+- Tasks must be unambiguous for a licensed engineer
+
+Return ONLY the JSON object with "english" and "translated" keys. No preamble, no markdown fences."""
 
     result = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
     raw = result.text.strip()
     raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-    return json.loads(raw)
+    data = json.loads(raw)
+    return data["english"], data["translated"]
 
 
 # ── Rendering helpers ─────────────────────────────────────────────────────────
@@ -231,8 +204,8 @@ def render_work_card(card: dict, lang: str):
     is_en = lang == "en"
     card_class = "card-en" if is_en else "card-bm"
     tag_class = "tag-en" if is_en else "tag-bm"
-    tag_label = "ENGLISH · GEMINI FLASH 2.0" if is_en else (
-        "BAHASA MELAYU · GEMINI FLASH 2.0" if lang == "bm" else "BAHASA INDONESIA · GEMINI FLASH 2.0"
+    tag_label = "ENGLISH · GEMINI 2.5 FLASH" if is_en else (
+        "BAHASA MELAYU · GEMINI 2.5 FLASH" if lang == "bm" else "BAHASA INDONESIA · GEMINI 2.5 FLASH"
     )
 
     html = f"""<div class="card {card_class}">
@@ -303,7 +276,7 @@ st.markdown("""
     AD → Bilingual Work Card
   </h1>
   <p style="color: #7a8ba8; font-size: 0.85rem; margin-top: 8px">
-    Upload an Airworthiness Directive PDF. Gemini Flash 2.0 generates a structured English work card,
+    Upload an Airworthiness Directive PDF. Gemini 2.5 Flash generates a structured English work card,
     then translates it into Bahasa Melayu / Indonesia.
   </p>
 </div>
@@ -316,9 +289,9 @@ st.markdown("""
   <div style="color:#1e3050; font-family:monospace">→</div>
   <div class="pipeline-step"><div class="step-dot" style="background:#4d9fff"></div>Text Extraction (pdfplumber)</div>
   <div style="color:#1e3050; font-family:monospace">→</div>
-  <div class="pipeline-step"><div class="step-dot" style="background:#9d7aff"></div>Work Card Generation (Gemini Flash 2.0)</div>
+  <div class="pipeline-step"><div class="step-dot" style="background:#9d7aff"></div>Work Card Generation (Gemini 2.5 Flash)</div>
   <div style="color:#1e3050; font-family:monospace">→</div>
-  <div class="pipeline-step"><div class="step-dot" style="background:#00e4b8"></div>Translation (Gemini Flash 2.0)</div>
+  <div class="pipeline-step"><div class="step-dot" style="background:#00e4b8"></div>Translation (Gemini 2.5 Flash)</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -357,27 +330,15 @@ if uploaded:
         with st.expander("Extracted PDF text"):
             st.text(ad_text[:5000] + ("…" if len(ad_text) > 5000 else ""))
 
-    # Step 1 — Gemini generates English work card
-    with st.spinner("Gemini Flash 2.0 generating English work card…"):
+    # Single Gemini call — returns both cards together
+    with st.spinner("Generating bilingual work cards…"):
         try:
-            english_card = generate_english_work_card(ad_text)
-        except json.JSONDecodeError as e:
-            st.error(f"Gemini returned invalid JSON for work card: {e}")
-            st.stop()
-        except Exception as e:
-            st.error(f"Gemini API error (generation): {e}")
-            st.stop()
-
-    # Step 2 — Gemini
-    lang_label = "Bahasa Melayu" if target_lang == "bm" else "Bahasa Indonesia"
-    with st.spinner(f"Gemini Flash 2.0 translating into {lang_label}…"):
-        try:
-            translated_card = translate_work_card(english_card, target_lang)
+            english_card, translated_card = generate_bilingual_work_cards(ad_text, target_lang)
         except json.JSONDecodeError as e:
             st.error(f"Gemini returned invalid JSON: {e}")
             st.stop()
         except Exception as e:
-            st.error(f"Gemini API error: {e}")
+            st.error(f"Gemini API error (generation): {e}")
             st.stop()
 
     # Render side by side
