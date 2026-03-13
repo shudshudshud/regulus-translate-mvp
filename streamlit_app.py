@@ -1,5 +1,5 @@
 import streamlit as st
-import google.generativeai as genai
+from google import genai
 import pdfplumber
 import json
 import io
@@ -132,8 +132,9 @@ div[data-testid="stFileUploader"] {
 
 @st.cache_resource
 def get_gemini():
-    genai.configure(api_key=st.secrets["GEMINI_API_KEY"])
-    return genai.GenerativeModel("gemini-1.5-flash")
+    return genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+
+GEMINI_MODEL = "gemini-2.0-flash"
 
 # ── Core functions ────────────────────────────────────────────────────────────
 
@@ -182,7 +183,8 @@ RULES:
 - Tasks must be ordered and specific enough for a licensed engineer to execute.
 - Return ONLY the JSON object. No preamble, no markdown fences, no explanation."""
 
-    result = model.generate_content(prompt)
+    client = get_gemini()
+    result = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
     raw = result.text.strip()
     raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     return json.loads(raw)
@@ -193,7 +195,7 @@ def translate_work_card(english_card: dict, target_lang: str) -> dict:
     Step 2 — Gemini Flash 2.0 translates the English work card into
     Bahasa Melayu or Bahasa Indonesia, preserving JSON structure.
     """
-    model = get_gemini()
+    client = get_gemini()
 
     lang_name = "Bahasa Melayu (Malaysian)" if target_lang == "bm" else "Bahasa Indonesia"
     authority = "CAAM" if target_lang == "bm" else "DGCA"
@@ -215,7 +217,7 @@ Input work card:
 
 Translated work card ({lang_name}):"""
 
-    result = model.generate_content(prompt)
+    result = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
     raw = result.text.strip()
     raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     return json.loads(raw)
