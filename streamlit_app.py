@@ -133,7 +133,7 @@ div[data-testid="stFileUploader"] {
 @st.cache_resource
 def get_gemini():
     genai.configure(api_key=st.secrets["GEMINI_API_KEY"])
-    return genai.GenerativeModel("gemini-2.0-flash")
+    return genai.GenerativeModel("gemini-1.5-flash")
 
 # ── Core functions ────────────────────────────────────────────────────────────
 
