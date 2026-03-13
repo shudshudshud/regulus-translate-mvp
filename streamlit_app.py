@@ -1,5 +1,4 @@
 import streamlit as st
-import anthropic
 import google.generativeai as genai
 import pdfplumber
 import json
@@ -132,10 +131,6 @@ div[data-testid="stFileUploader"] {
 # ── API clients ───────────────────────────────────────────────────────────────
 
 @st.cache_resource
-def get_claude():
-    return anthropic.Anthropic(api_key=st.secrets["ANTHROPIC_API_KEY"])
-
-@st.cache_resource
 def get_gemini():
     genai.configure(api_key=st.secrets["GEMINI_API_KEY"])
     return genai.GenerativeModel("gemini-2.0-flash")
@@ -151,10 +146,10 @@ def extract_text_from_pdf(uploaded_file) -> str:
 
 def generate_english_work_card(ad_text: str) -> dict:
     """
-    Step 1 — Claude Sonnet 4.6 reads the AD text and produces a
+    Step 1 — Gemini Flash 2.0 reads the AD text and produces a
     structured English work card as JSON.
     """
-    client = get_claude()
+    model = get_gemini()
 
     prompt = f"""You are an aviation maintenance compliance expert. Read the following Airworthiness Directive and generate a structured work card.
 
@@ -187,14 +182,8 @@ RULES:
 - Tasks must be ordered and specific enough for a licensed engineer to execute.
 - Return ONLY the JSON object. No preamble, no markdown fences, no explanation."""
 
-    response = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=4096,
-        messages=[{"role": "user", "content": prompt}],
-    )
-
-    raw = response.content[0].text.strip()
-    # Defensive strip of markdown fences
+    result = model.generate_content(prompt)
+    raw = result.text.strip()
     raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     return json.loads(raw)
 
@@ -240,7 +229,7 @@ def render_work_card(card: dict, lang: str):
     is_en = lang == "en"
     card_class = "card-en" if is_en else "card-bm"
     tag_class = "tag-en" if is_en else "tag-bm"
-    tag_label = "ENGLISH · CLAUDE SONNET 4.6" if is_en else (
+    tag_label = "ENGLISH · GEMINI FLASH 2.0" if is_en else (
         "BAHASA MELAYU · GEMINI FLASH 2.0" if lang == "bm" else "BAHASA INDONESIA · GEMINI FLASH 2.0"
     )
 
@@ -312,8 +301,8 @@ st.markdown("""
     AD → Bilingual Work Card
   </h1>
   <p style="color: #7a8ba8; font-size: 0.85rem; margin-top: 8px">
-    Upload an Airworthiness Directive PDF. Claude Sonnet 4.6 generates a structured English work card.
-    Gemini Flash 2.0 translates it into Bahasa Melayu / Indonesia.
+    Upload an Airworthiness Directive PDF. Gemini Flash 2.0 generates a structured English work card,
+    then translates it into Bahasa Melayu / Indonesia.
   </p>
 </div>
 """, unsafe_allow_html=True)
@@ -325,9 +314,9 @@ st.markdown("""
   <div style="color:#1e3050; font-family:monospace">→</div>
   <div class="pipeline-step"><div class="step-dot" style="background:#4d9fff"></div>Text Extraction (pdfplumber)</div>
   <div style="color:#1e3050; font-family:monospace">→</div>
-  <div class="pipeline-step"><div class="step-dot" style="background:#ffb347"></div>Work Card (Claude Sonnet 4.6)</div>
+  <div class="pipeline-step"><div class="step-dot" style="background:#9d7aff"></div>Work Card Generation (Gemini Flash 2.0)</div>
   <div style="color:#1e3050; font-family:monospace">→</div>
-  <div class="pipeline-step"><div class="step-dot" style="background:#9d7aff"></div>Translation (Gemini Flash 2.0)</div>
+  <div class="pipeline-step"><div class="step-dot" style="background:#00e4b8"></div>Translation (Gemini Flash 2.0)</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -366,15 +355,15 @@ if uploaded:
         with st.expander("Extracted PDF text"):
             st.text(ad_text[:5000] + ("…" if len(ad_text) > 5000 else ""))
 
-    # Step 1 — Claude
-    with st.spinner("Claude Sonnet 4.6 generating English work card…"):
+    # Step 1 — Gemini generates English work card
+    with st.spinner("Gemini Flash 2.0 generating English work card…"):
         try:
             english_card = generate_english_work_card(ad_text)
         except json.JSONDecodeError as e:
-            st.error(f"Claude returned invalid JSON: {e}")
+            st.error(f"Gemini returned invalid JSON for work card: {e}")
             st.stop()
         except Exception as e:
-            st.error(f"Claude API error: {e}")
+            st.error(f"Gemini API error (generation): {e}")
             st.stop()
 
     # Step 2 — Gemini
